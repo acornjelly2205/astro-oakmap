@@ -1,0 +1,24 @@
+{
+  "name": "astro-oakmap",
+  "version": "0.1.1",
+  "description": "A zoomable map of the topics in your Astro blog, built from your posts.",
+  "type": "module",
+  "license": "MIT",
+  "author": "acornjelly2205",
+  "homepage": "https://github.com/acornjelly2205/astro-oakmap#readme",
+  "repository": { "type": "git", "url": "git+https://github.com/acornjelly2205/astro-oakmap.git" },
+  "bugs": { "url": "https://github.com/acornjelly2205/astro-oakmap/issues" },
+  "keywords": ["astro-integration", "astro-component", "withastro", "astro", "blog", "mind-map",
+    "keywords", "topics", "visualization", "korean"],
+  "exports": {
+    ".": { "types": "./index.d.ts", "default": "./index.js" },
+    "./MindMap.astro": "./MindMap.astro",
+    "./mind-map.js": "./mind-map.js",
+    "./graph.json.js": "./graph.json.js"
+  },
+  "bin": { "astro-oakmap": "cli.js" },
+  "files": ["cli.js", "key.mjs", "suggest.mjs", "verify.mjs", "index.js", "index.d.ts", "core.mjs", "english.mjs",
+    "korean.mjs", "graph.json.js", "mind-map.js", "MindMap.astro"],
+  "engines": { "node": ">=22.12.0" },
+  "peerDependencies": { "astro": "^7.0.0" }
+}
