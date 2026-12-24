@@ -33,7 +33,7 @@ giving go goes going gone got gotten grew grow grown had has have having heard h
 keeping kept knew know knowing known laid lay leave leaving led left lend lent lie lit lose losing lost made make making
 mean meaning meant meet meeting met paid pay paying ran read reading ride rode run running said sat saw say saying see
 seeing seek seen sell send sent set setting shut sitting slept sold sought speak spend spent spoke spoken stood
-stuck swept take taken taking taught teach tell telling think thinking thought threw thrown told took understand understood
+stuck swept take taken taking taught teach tell telling think thinking thought threw thrown told took understand understood built eat ate eaten buying
 wake was wear went were woke won wore worn write writing written wrote
 `);
 const DESCRIBING = list(`
@@ -98,7 +98,7 @@ width win wish woman wonder word work world worry year yesterday
 january february march april may june july august september october november december
 monday tuesday wednesday thursday friday saturday sunday
 ounce pound gram kilo kilogram litre liter inch feet foot yard metre meter mile kilometre kilometer cup teaspoon tablespoon
-home house picture mr mrs ms dr st nd rd th am pm km kg cm mm ft lb oz http https www com
+home house picture article blog page website site self net course human physical de le du des el und mr mrs ms dr st nd rd th am pm km kg cm mm ft lb oz http https www com
 `);
 
 /** "carry" -> "carried", "carries", "carrying": forms that are never a noun. */
@@ -117,6 +117,20 @@ function otherForms(verb) {
 // precision", "managed service", "expected value", "ordered list", "weight sharing".
 const KINDS = new Set(list("shared sharing mixed managed expected ordered"));
 
+// These look like "more ..." but are things.
+const THINGS = new Set(list("lighter cooler cleaner prettier"));
+
+/** "big" -> "bigger", "biggest": forms that are never a topic either. */
+function degrees(word) {
+  if (word.length > 7 || !/[a-z]$/.test(word)) return [];
+  const stem = /[^aeiou]y$/.test(word)
+    ? `${word.slice(0, -1)}i`
+    : /[^aeiou][aeiou][^aeiouwxy]$/.test(word)
+      ? word + word.at(-1)
+      : word.replace(/e$/, "");
+  return [`${stem}er`, `${stem}est`];
+}
+
 /** Verbs as they are, some also nouns ("call"): no topic alone. */
 export const VERBS = new Set(REGULAR.flatMap(v => [v, `${v}s`, `${v}es`]));
 /** Never a topic alone, nor at the edge of a phrase. */
@@ -124,6 +138,7 @@ export const FILLER = new Set([
   ...REGULAR.flatMap(otherForms).filter(w => !KINDS.has(w)),
   ...IRREGULAR,
   ...DESCRIBING,
+  ...DESCRIBING.flatMap(degrees).filter(w => !THINGS.has(w)),
 ]);
 /** Nouns for anything at all: no topic alone, but fine in "world cup". */
 export const VAGUE = new Set(NOUNS);

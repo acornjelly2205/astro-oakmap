@@ -36,6 +36,16 @@ const JOSA =
 const KO_VERBISH =
   /(다|요|자|고|며|면|서|니|지|게|한|된|는|할|될|해|함|기|던|든|럼|히|있|없|하|되|까|은|[로러거까려]운)$/;
 
+// "먹어도" and "골라" are parts of a sentence, unless the posts use them as nouns ("나라를").
+const KO_PHRASE = /([해어아여]도|네요|어요|아요|려면|면서|지만|니까|라)$/;
+// "있는지", "확인해야" and "현실적인" are never names, also in "있는지를".
+const KO_CLAUSE = /(는지|[해어아여]야|적인|적으로)$/;
+// Every syllable that ends in "ㅆ": "했다", "있기", "하겠". Nouns do not have one.
+const SS = Array.from({ length: 399 }, (_, i) => String.fromCharCode(0xac00 + i * 28 + 20)).join("");
+const KO_PREDICATE = new RegExp(`[${SS}]|^[없않싶]|([할될]|.을)[지까]$`);
+// A noun like "바다" takes these. "했다가" and "했다는" are verbs too, so "가" and "는" say nothing.
+const NOUN_JOSA = ["를", "의", "에", "로", "와", "에서", "에는", "에서는", "에서의", "까지", "처럼"];
+
 // "정확도" is a noun, not "정확" with the particle "도".
 const KO_DEGREE =
   /(정확|복잡|해상|난이|유사|신뢰|완성|만족|민감|자유|선명|우선순위|중요|선호|가독)도$/;
@@ -58,12 +68,12 @@ function fits(stem, particle) {
  * "커널" with a particle. `known` holds words that are nouns for certain.
  */
 function koreanWords(posts, known) {
-  const seen = new Set();
+  const seen = new Map();
   const particles = new Map();
   const read = text => {
     for (const [w] of text.matchAll(/(?<![A-Za-z0-9가-힣])[가-힣]+/g)) {
-      if (seen.has(w)) continue;
-      seen.add(w);
+      seen.set(w, (seen.get(w) ?? 0) + 1);
+      if (seen.get(w) > 1) continue;
       const particle = w.match(JOSA)?.[0];
       const stem = particle && w.slice(0, -particle.length);
       if (!stem || !fits(stem, particle)) continue;
@@ -76,16 +86,38 @@ function koreanWords(posts, known) {
     for (const sec of p.sections) [sec.heading, ...sec.blocks].forEach(read);
   }
 
+  // "보내고", "보내면" and "보내서" show that "보내" is the stem of a verb. A noun
+  // takes "이고" and "이면", or none of these.
+  const isVerb = w => {
+    if (known.has(w)) return false;
+    if (KO_PREDICATE.test(w)) return true;
+    if (["를", "을"].some(p => seen.has(w + p))) return false;
+    const ends = ["고", "면", "서", "지", "기", "거나", "려고", "려면", "도록", "는데", "는지", "니까"];
+    return ends.filter(e => seen.has(w + e)).length > 1;
+  };
+
+  // Most words in "다", "요" and "까" end a sentence, and a blog that talks about
+  // the word "했다" may write "했다를" once. A noun takes a particle regularly.
+  const uses = (w, ends) => ends.reduce((n, p) => n + (seen.get(w + p) ?? 0), 0);
+  const isRegular = w => {
+    const n = uses(w, NOUN_JOSA);
+    return n > 0 && n >= 0.05 * (n + uses(w, ["", "가", "는", "고", "면", "도"]));
+  };
+
   // A word that takes a noun's particle is a noun, though it may end like a
   // verb ("이미지", "상자"). "하기를" is a verb made into one, not a topic, and
   // "하다가" and "하고는" are verbs whose endings look like particles.
-  const isNoun = w =>
-    known.has(w) ||
-    (!/(하|되)[기자]$/.test(w) &&
-      (["를", "을", "의", "에", "에서", "로", "으로"].some(p => seen.has(w + p)) ||
-        // "있는가" is a question, not "있는" with a particle: that would be "이".
-        (/[^다]$/.test(w) && fits(w, "가") && seen.has(`${w}가`)) ||
-        (/[자기]$/.test(w) && seen.has(`${w}는`))));
+  const isNoun = w => {
+    if (known.has(w)) return true;
+    if (/[다요까]$/.test(w)) return isRegular(w);
+    if (/(하|되)[기자]$/.test(w)) return false;
+    return (
+      ["를", "을", "의", "에", "에서", "로", "으로"].some(p => seen.has(w + p)) ||
+      // "있는가" is a question, not "있는" with a particle: that would be "이".
+      (fits(w, "가") && seen.has(`${w}가`)) ||
+      (/[자기]$/.test(w) && seen.has(`${w}는`))
+    );
+  };
 
   /** The word without its particle, or the word itself when it has none. */
   const stem = w => {
@@ -104,10 +136,13 @@ function koreanWords(posts, known) {
     // One letter with a particle ("물이") looks like many two-letter nouns.
     if (base.length === 1) return others > 1 ? base : w;
     // Nouns often end in these two, so they need a sign that the rest is a word.
-    if (/^[이도]$/.test(particle)) return others || seen.has(base) ? base : w;
+    // "독자" is that sign for "독자들이"; nothing is for "나들이".
+    const one = base.length > 2 && base.endsWith("들") && base.slice(0, -1);
+    if (/^[이도]$/.test(particle))
+      return others || seen.has(base) || (one && (seen.has(one) || particles.has(one))) ? base : w;
     return base;
   };
-  return { isNoun, stem };
+  return { isNoun, isVerb, stem };
 }
 
 const lower = s => s.toLowerCase();
@@ -134,6 +169,12 @@ function tokenize(text, korean) {
     )) {
       const raw = m[0].replace(/[-_]+$/, "");
       if (/[가-힣]/.test(raw)) {
+        const before = run.slice(0, m.index);
+        if (korean && /\d$/.test(before) && !/\p{Script=Latin}[\p{Script=Latin}0-9_-]*$/u.test(before)) {
+          tokens.push({ key: "", raw: "" }); // What is counted: the "그램" of "50그램".
+          continue;
+        }
+        if (korean && /\d\s+$/.test(before) && tokens.length) tokens.push({ key: "", raw: "" });
         const glued = m.index > 0 && /[A-Za-z0-9]/.test(run[m.index - 1]);
         const stem = glued
           ? raw.replace(JOSA, "")
@@ -153,6 +194,7 @@ function tokenize(text, korean) {
                 points: POINTING.test(raw),
                 end,
                 noun: korean?.isNoun(stem),
+                verb: korean?.isVerb(stem),
               }
         );
       } else if (/\d/.test(run[m.index - 1] ?? "")) {
@@ -175,7 +217,7 @@ const isStop = t =>
   !t.key ||
   STOP.has(t.key) ||
   (t.ko
-    ? /번째$|.[는은인던]가$/.test(t.key) || (KO_VERBISH.test(t.key) && !t.noun) || /(하여|되어|있어|없어)$/.test(t.key)
+    ? /번째$|.[는은인던]가$/.test(t.key) || ((KO_VERBISH.test(t.key) || KO_PHRASE.test(t.key)) && !t.noun) || KO_CLAUSE.test(t.key) || t.verb || /(하여|되어|있어|없어)$/.test(t.key)
     : STOP.has(lower(t.raw)) || t.key.length < 2);
 
 const slugify = text =>
@@ -323,12 +365,12 @@ through with without your`.split(/\s+/)
  * Tells English nouns by how the posts use them: "the temple was", "in Beijing"
  * and "with garlic and", or a capital in the middle of a sentence.
  */
-function englishNouns(posts, korean) {
+function englishNouns(posts, runsOf) {
   const words = new Map();
   for (const p of posts)
     for (const sec of p.sections)
       for (const block of sec.blocks)
-        for (const run of tokenize(block.replace(/-/g, " "), korean))
+        for (const run of runsOf(block))
           run.forEach((t, i) => {
             if (!t.key || t.ko) return;
             const w = words.get(t.key) ?? { all: 0, inside: 0, noun: 0, capital: 0 };
@@ -374,17 +416,149 @@ const sureNouns = (posts, keys = []) =>
     )
   );
 
+/**
+ * "organisation" and "organization", "메소드" and "메서드" have the same skeleton.
+ * So have "company" and "companie", which is what is left of "companies".
+ */
+function skeleton(key) {
+  if (/[가-힣]/.test(key)) {
+    // Loanwords differ in a vowel. Shorter words that do are often two words ("게", "개").
+    if (key.length < 3) return key;
+    return [...key]
+      .map(c => {
+        const n = c.charCodeAt(0) - 0xac00;
+        const vowel = Math.floor(n / 28) % 21;
+        const as = vowel === 4 ? 8 : vowel === 5 ? 1 : vowel; // ㅓ as ㅗ, ㅔ as ㅐ
+        return String.fromCharCode(0xac00 + n + (as - vowel) * 28);
+      })
+      .join("");
+  }
+  if (/is$/.test(key)) return key.slice(0, -1); // "APIs"
+  if (key.length < 5) return key;
+  return key
+    .replace(/(?<=[^aeiou])ie$/, "y")
+    .replace(/(?<=ch|sh|ss|x|o)e$/, "")
+    .replace(/our(?=$|ed$|ing$|ful$|ite$)/, "or")
+    .replace(/([bt])re$/, "$1er")
+    .replace(/(?<=.{3})is(?=(e|ed|ing|er|ation)$)/, "iz");
+}
+
+/**
+ * Joins the spellings of one word when the posts use more than one of them:
+ * "메소드" and "메서드", "부모 급여" and "부모급여", "창업가" and "창업가들".
+ * Returns a function that rewrites a run of tokens. A spelling in `fixed`, the keys of tags and glossary
+ * entries, is the one that is kept.
+ */
+function oneSpelling(posts, runsOf, fixed) {
+  const words = new Map();
+  const nouns = new Set();
+  const pairs = new Map();
+  for (const p of posts)
+    for (const sec of p.sections)
+      for (const text of [sec.heading, ...sec.blocks])
+        for (const run of runsOf(text))
+          run.forEach((t, i) => {
+            if (isStop(t)) return;
+            words.set(t.key, (words.get(t.key) ?? 0) + 1);
+            if (t.ko && t.noun) nouns.add(t.key);
+            const next = run[i + 1];
+            if (!next || t.end || isStop(next) || Boolean(t.ko) !== Boolean(next.ko)) return;
+            if (!t.ko && Math.min(t.key.length, next.key.length) < 3) return;
+            pairs.set(`${t.key} ${next.key}`, t.key + next.key);
+          });
+
+  const groups = new Map();
+  for (const key of words.keys()) {
+    const s = skeleton(key);
+    groups.set(s, [...(groups.get(s) ?? []), key]);
+  }
+  const instead = new Map();
+  for (const keys of groups.values()) {
+    if (keys.length < 2) continue;
+    const [best, ...rest] = keys.sort(
+      (a, b) => fixed.has(b) - fixed.has(a) || words.get(b) - words.get(a) || a.localeCompare(b)
+    );
+    for (const key of rest) if (!fixed.has(key)) instead.set(key, best);
+  }
+
+  // The plural "창업가들" counts for "창업가". "줄어" is no noun, so "줄어들" is a
+  // verb, and "우아한형제들" is a name when the posts hardly ever write it without
+  // "들". One letter is left alone: "아들" is a son.
+  const kept = new Set([...fixed].flatMap(key => key.split(" ")));
+  const single = new Map();
+  for (const [key, n] of words) {
+    const one = key.replace(/들$/, "");
+    if (one === key || one.length < 2 || kept.has(key) || !nouns.has(one)) continue;
+    if (words.get(one) * 10 >= n) single.set(key, instead.get(one) ?? one);
+  }
+
+  const joined = new Set();
+  const split = new Map();
+  for (const [apart, together] of pairs) {
+    if (!words.has(together) || (fixed.has(apart) && fixed.has(together))) continue;
+    if (fixed.has(apart)) split.set(together, apart.split(" "));
+    else joined.add(apart);
+  }
+  if (!instead.size && !single.size && !joined.size && !split.size) return run => run;
+
+  return run => {
+    const out = [];
+    for (let i = 0; i < run.length; i++) {
+      const t = run[i];
+      const next = run[i + 1];
+      if (next && !t.end && joined.has(`${t.key} ${next.key}`))
+        out.push({ ...next, key: t.key + next.key, raw: `${t.raw} ${next.raw}`, noun: true, verb: false, points: t.points }), i++;
+      else if (split.has(t.key))
+        split.get(t.key).forEach((key, k) => out.push({ ...t, key, raw: key, end: k > 0 && t.end }));
+      else if (single.has(t.key))
+        out.push({ ...t, key: single.get(t.key), raw: single.get(t.key), noun: true, verb: false });
+      else if (instead.has(t.key)) out.push({ ...t, key: instead.get(t.key) });
+      else out.push(t);
+    }
+    return out;
+  };
+}
+
+/** "New Zealand": words written with capitals together, more than once inside sentences. */
+function capitalNames(posts, runsOf) {
+  const seen = new Map();
+  for (const p of posts)
+    for (const sec of p.sections)
+      for (const block of sec.blocks)
+        for (const run of runsOf(block))
+          for (let i = 1; i < run.length; i++)
+            for (let n = 2; n < 4 && i + n <= run.length; n++) {
+              const gram = run.slice(i, i + n);
+              if (!gram.every(isCapital)) break;
+              const key = gram.map(t => t.key).join(" ");
+              seen.set(key, (seen.get(key) ?? 0) + 1);
+            }
+  return new Set([...seen].filter(([, n]) => n > 1).map(([key]) => key));
+}
+
 /** Collect candidate phrases of one to three words, with their positions. */
 function collect(posts, { alias, capitalized }) {
   const korean = koreanWords(posts, sureNouns(posts, alias.keys()));
   const units = [];
-  const { isNoun, isProper } = englishNouns(posts, korean);
+  const read = new Map();
+  const runsOf = text => {
+    if (!read.has(text)) read.set(text, tokenize(text.replace(/-/g, " "), korean));
+    return read.get(text);
+  };
+  const { isNoun, isProper } = englishNouns(posts, runsOf);
+  const names = capitalNames(posts, runsOf);
+  const respell = oneSpelling(
+    posts,
+    runsOf,
+    new Set([...alias.keys(), ...posts.flatMap(p => p.tags.map(phraseKey))])
+  );
   // "load" ends a phrase well when the posts also write "the load".
   const isFiller = t =>
     !t.ko && (inList(FILLER, t) || (inList(VERBS, t) && !isNoun(t.key)));
   const isEnding = t => !t.ko && /(ly|[^e]ed)$/.test(t.key) && !isNoun(t.key);
   /** Whether these words, side by side, could name something. */
-  const isName = (gram, isHeading, inside) => {
+  const isName = (gram, isHeading, inside, key) => {
+    if (names.has(key) && gram.every(isCapital)) return true;
     // "Great Wall" in a sentence is a name; in a heading any word has a capital.
     if (gram.length > 1 && !isHeading && inside && gram.every(isCapital)) return true;
     if (gram.every(isVague)) return false;
@@ -398,6 +572,12 @@ function collect(posts, { alias, capitalized }) {
   const allTags = new Set(posts.flatMap(p => p.tags.map(phraseKey)));
   posts.forEach((post, p) => {
     const tagKeys = new Set(post.tags.map(phraseKey));
+    // The title says what the post is about, as a heading does.
+    for (const run of tokenize(post.title.replace(/-/g, " "), korean).map(respell))
+      run.forEach((_, i) => {
+        for (let n = 1; n < 4 && i + n <= run.length; n++)
+          tagKeys.add(run.slice(i, i + n).map(t => t.key).join(" "));
+      });
     post.sections.forEach((sec, s) => {
       const add = (text, isHeading) => {
         const hits = [];
@@ -406,7 +586,7 @@ function collect(posts, { alias, capitalized }) {
           const same = lower(line).trim();
           const again = !isHeading && seenLines.has(same);
           if (!isHeading) seenLines.add(same);
-          for (const run of tokenize(line.replace(/-/g, " "), korean)) {
+          for (const run of tokenize(line.replace(/-/g, " "), korean).map(respell)) {
             for (let i = 0; i < run.length; i++)
               for (let n = Math.min(3, run.length - i); n > 0; n--) {
                 const gram = run.slice(i, i + n);
@@ -417,7 +597,7 @@ function collect(posts, { alias, capitalized }) {
                     gram.slice(0, -1).some(t => t.end) ||
                     (!allTags.has(key) &&
                     ((n === 1 && GENERIC.has(key)) ||
-                      !isName(gram, isHeading, i > 0))))
+                      !isName(gram, isHeading, i > 0, key))))
                 )
                   continue;
                 if (capitalized.has(key) && !/^[A-Z]/.test(gram[0].raw)) continue;
@@ -430,7 +610,7 @@ function collect(posts, { alias, capitalized }) {
                   sections: new Set(),
                   forms: new Map(),
                   strong: false,
-                  noun: n === 1 && isNoun(key),
+                  noun: n === 1 && (gram[0].ko ? Boolean(gram[0].noun) : isNoun(key)),
                   proper: n === 1 && isProper(key),
                   inside: 0,
                   capital: 0,
