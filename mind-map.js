@@ -16,6 +16,9 @@
  *   limit   most concepts to draw (default all)
  *   credit  "off" to leave out the small link to Oakmap
  *   base    origin to put in front of post links, for use on another site
+ *
+ * An element inside it with slot="beside" is shown next to the posts. The event
+ * "pick" tells which keyword is picked: event.detail.label, or null for none.
  */
 const HOME = "https://www.npmjs.com/package/astro-oakmap";
 
@@ -133,16 +136,16 @@ svg { display: block; width: 100%; touch-action: pan-y; }
 .zoom a { margin-right: auto; color: color-mix(in oklab, var(--mm-ink) 75%, var(--mm-bg)); text-decoration: none; }
 .zoom a:hover { text-decoration: underline; }
 .zoom a:focus-visible { outline: 2px solid var(--mm-ink); outline-offset: 2px; }
-.zoom button { width: 44px; height: 44px; font: 400 24px/1 system-ui, sans-serif; cursor: pointer; border-radius: 10px;
+.zoom button { white-space: nowrap; width: 44px; height: 44px; font: 400 24px/1 system-ui, sans-serif; cursor: pointer; border-radius: 10px;
   color: inherit; background: none; border: 1px solid color-mix(in oklab, var(--mm-ink) 40%, var(--mm-bg)); }
 .zoom .all { width: auto; padding: 0 14px; font: inherit; font-size: 14px; }
-dialog { border: 0; padding: 0; margin: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none;
+dialog { border: 0; padding: 0; margin: 0; width: 100%; height: 100dvh; max-width: none; max-height: none;
   color: inherit; background: none; }
 dialog .box { display: flex; flex-direction: column; height: 100%; background: var(--mm-bg); }
 dialog .stage { display: contents; }
 dialog .zoom { order: -1; padding: 8px 12px; }
 dialog .map { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-dialog .info { box-sizing: border-box; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; }
+dialog .below { box-sizing: border-box; flex: none; max-height: 40dvh; overflow-y: auto; overscroll-behavior: contain; }
 .zoom button:disabled { opacity: .4; cursor: default; }
 .zoom button:focus-visible { outline: 2px solid var(--mm-ink); outline-offset: 2px; }
 .hidden { opacity: 0 !important; visibility: hidden; pointer-events: none; }
@@ -159,8 +162,9 @@ dialog .info { box-sizing: border-box; max-height: 40dvh; overflow-y: auto; over
 .active .edge.on { stroke: var(--mm-ink); }
 .focus { fill: none; stroke: none; }
 .node:focus-visible .focus, .node[aria-pressed=true] .focus { stroke: var(--mm-ink); stroke-width: 2px; }
-.info { padding: 14px 20px 18px; min-height: 128px;
-  border-top: 1px solid color-mix(in oklab, var(--mm-ink) 20%, var(--mm-bg)); font-size: 15px; line-height: 1.5; }
+.below { display: flex; flex-wrap: wrap; border-top: 1px solid color-mix(in oklab, var(--mm-ink) 20%, var(--mm-bg)); }
+.info { box-sizing: border-box; flex: 1 1 300px; min-width: 0; padding: 14px 20px 18px; min-height: 160px; font-size: 15px; line-height: 1.5; }
+::slotted([slot=beside]) { box-sizing: border-box; flex: 1 1 300px; min-width: 0; }
 .info p { margin: 0; max-width: 90ch; }
 .info strong { font-size: 18px; margin-right: 8px; }
 .info ul { list-style: none; margin: 6px 0 8px; padding: 0; display: flex; flex-wrap: wrap; column-gap: 20px; }
@@ -326,6 +330,9 @@ function reveal(nodes, links) {
 
 const edgePath = (a, b) => `M${a.sx} ${a.sy}L${b.sx} ${b.sy}`;
 
+/** Without the scrollbar of the page, which stays on top of a full window. */
+const windowWidth = () => document.documentElement.clientWidth;
+
 class MindMap extends HTMLElement {
   static observedAttributes = ["src", "height", "limit", "base", "credit"];
 
@@ -364,7 +371,7 @@ class MindMap extends HTMLElement {
     // A phone changes only the height while scrolling; that needs no new map.
     window.addEventListener(
       "resize",
-      () => this.full && (innerWidth !== this.W || innerWidth >= 560) && this.draw(),
+      () => this.full && (windowWidth() !== this.W || innerWidth >= 560) && this.draw(),
       { signal }
     );
     this.load();
@@ -406,7 +413,7 @@ class MindMap extends HTMLElement {
 
   draw() {
     const { graph, full } = this;
-    const W = full ? innerWidth : this.width;
+    const W = full ? windowWidth() : this.width;
     if (!graph || !W || !graph.nodes.length) return;
     const t = TEXT[graph.lang] ?? TEXT.en;
     const small = W < 560;
@@ -463,7 +470,7 @@ class MindMap extends HTMLElement {
         full ? html("div", { className: "map" }, svg) : svg,
         html("div", { className: "zoom" }, side, ...buttons)
       ),
-      this.info
+      html("div", { className: "below" }, this.info, html("slot", { name: "beside" }))
     );
     if (full) {
       // Escape closes a dialog by itself.
@@ -471,11 +478,12 @@ class MindMap extends HTMLElement {
       dialog.setAttribute("aria-label", t.label);
       this.root.replaceChildren(dialog);
       dialog.showModal();
-      H = Math.max(320, svg.parentNode.clientHeight);
     } else this.root.replaceChildren(box);
     const { overlay } = this;
     this.box = box;
     this.paint();
+    // Measured with the colours in place: the line under the map needs them.
+    if (full) H = Math.max(320, svg.parentNode.clientHeight);
 
     // Size and darkness both follow how much was written.
     // Measured in the page itself, so the fallback font is the one that shows.
@@ -841,6 +849,7 @@ class MindMap extends HTMLElement {
       this.glideTo(target.from * 1.02, target.x / this.W, target.y / this.H);
     for (const n of this.nodes)
       n.g.setAttribute("aria-pressed", String(n.i === i));
+    this.dispatchEvent(new CustomEvent("pick", { detail: { label: target?.label ?? null } }));
     const { t, graph } = this;
     if (i == null) {
       this.info.replaceChildren(

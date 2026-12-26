@@ -151,7 +151,9 @@ async function fromFeed() {
   const listed = [...document.querySelectorAll("link[rel~=alternate]")]
     .filter(l => /rss|atom/.test(l.type) && !/comments/i.test(l.href)).map(l => l.href);
   const usual = ["/rss.xml", "/feed/", "/feed.xml", "/atom.xml", "/index.xml", "/rss", "/feeds/posts/default"];
-  for (const url of opt.feed ? [opt.feed] : [...listed, ...usual]) {
+  // Some pages give the address with a slash too many, as in "/rss.xml/".
+  const either = url => (url.endsWith("/") ? [url, url.slice(0, -1)] : [url]);
+  for (const url of new Set(opt.feed ? either(opt.feed) : [...listed.flatMap(either), ...usual])) {
     const text = await get(url);
     if (text && /<(rss|feed|rdf)/i.test(text.slice(0, 2000))) {
       const posts = readFeed(text);

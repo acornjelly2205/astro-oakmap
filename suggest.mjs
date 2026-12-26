@@ -156,6 +156,21 @@ const FAILED = {
   529: "The API is busy. Try again later.",
 };
 
+/** What is sent to the Messages API. */
+const bodyOf = (system, content, model) => ({
+  model,
+  max_tokens: 32000, // The model's thinking counts too.
+  system,
+  messages: [{ role: "user", content }],
+  output_config: { format: { type: "json_schema", schema: SCHEMA } },
+});
+
+/** The first question about a blog, for a caller that sends it itself; null when no phrase repeats. */
+export function question(lang, posts, model = MODEL) {
+  const candidates = listCandidates(posts);
+  return candidates.length ? bodyOf(SYSTEM, prompt(lang, posts, candidates, listTypos(posts)), model) : null;
+}
+
 async function ask(system, content, model, key) {
   const base = process.env.ANTHROPIC_BASE_URL ?? "https://api.anthropic.com";
   const res = await fetch(`${base}/v1/messages`, {
@@ -165,13 +180,7 @@ async function ask(system, content, model, key) {
       "x-api-key": key,
       "anthropic-version": "2023-06-01",
     },
-    body: JSON.stringify({
-      model,
-      max_tokens: 32000, // The model's thinking counts too.
-      system,
-      messages: [{ role: "user", content }],
-      output_config: { format: { type: "json_schema", schema: SCHEMA } },
-    }),
+    body: JSON.stringify(bodyOf(system, content, model)),
   });
   const body = await res.json().catch(() => ({}));
   if (!res.ok)
