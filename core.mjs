@@ -151,6 +151,9 @@ const singular = w =>
     ? w.slice(0, -1)
     : w;
 
+// Chinese characters and punctuation are not read, but the words on their two sides are no phrase.
+const BREAK = /[.,;:!?()[\]{}"“”‘’«»—–|=<>+*×/→\n\p{Script=Han}\u3001-\u3004\u3008-\u301f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]+|……/u;
+
 /**
  * Split text into runs of tokens; punctuation breaks a run. Without `korean`,
  * for a phrase that is already clean, words keep their endings.
@@ -162,7 +165,7 @@ function tokenize(text, korean) {
     // "Farm's" is "Farm"; "don't" and "we'll" only join other words.
     .replace(/(?<=\p{L})['’]s(?!\p{L})/gu, "")
     .replace(/\p{Script=Latin}+['’](?:t|re|ve|ll|d|m)(?!\p{L})/gu, ",");
-  for (const run of plain.split(/[.,;:!?()[\]{}"“”‘’«»—–|=<>+*×/→\n]+/)) {
+  for (const run of plain.split(BREAK)) {
     const tokens = [];
     for (const m of run.matchAll(
       /\p{Script=Latin}[\p{Script=Latin}0-9_-]*|[가-힣]+/gu
@@ -273,6 +276,23 @@ const inline = s =>
     .replace(/https?:\/\/\S+/g, " ")
     .replace(/[*`]/g, "");
 
+const MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split(" ");
+/** The day as it was written, "2024-03-05", whatever the time zone; null when there is none. */
+export function dayOf(text) {
+  const s = String(text ?? "").replace(/^[\s"']+/, "");
+  let [, y, m, d] = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/) ?? [];
+  // "Tue, 05 Mar 2024 23:30:00 -0800" and "Mar 5, 2024". Date.parse() would take "Part 3" for a day too.
+  if (!y) [, d, m, y] = s.match(/^(?:[a-z]+,\s*)?(\d{1,2})\s+([a-z]{3,9})\.?,?\s+(\d{4})(?!\d)/i) ?? [];
+  if (!y) [, m, d, y] = s.match(/^(?:[a-z]+,\s*)?([a-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})(?!\d)/i) ?? [];
+  if (!y) return null;
+  const month = /\d/.test(m) ? m - 1 : MONTHS.indexOf(m.slice(0, 3).toLowerCase());
+  const day = new Date(Date.UTC(y, month, d));
+  return y >= 1990 && day.getUTCMonth() === month && day.getUTCDate() === +d ? day.toISOString().slice(0, 10) : null;
+}
+
+// The names that Astro themes, Hugo and Jekyll use for the day of publishing. Never that of an edit.
+const DATE_FIELDS = ["date", "pubDate", "pubDatetime", "publishDate", "publishedAt", "publishedDate", "published", "datePublished"];
+
 function parsePost(source, file) {
   const fm = source.match(/^\s*---\r?\n([\s\S]*?)\r?\n---/);
   const meta = fm?.[1] ?? "";
@@ -290,6 +310,8 @@ function parsePost(source, file) {
   ]
     .map(t => t.trim().replace(/^["']|["']$/g, ""))
     .filter(Boolean);
+  // Jekyll has the day in the name of the file.
+  const date = DATE_FIELDS.map(name => dayOf(field(name))).find(Boolean) ?? dayOf(path.basename(file));
   const slugField = field("slug")?.replace(/^["']|["']$/g, "");
 
   const body = source
@@ -313,7 +335,7 @@ function parsePost(source, file) {
       sections.at(-1).blocks.push(inline(block));
     }
   }
-  return { title, tags, sections, slug: slugField };
+  return { title, date, tags, sections, slug: slugField };
 }
 
 async function* walk(dir) {
@@ -403,8 +425,8 @@ function englishNouns(posts, runsOf) {
 }
 
 // A place is written about in its own few posts, so a name is ranked as if it
-// were spread at least this far, as a share of the most widespread keyword.
-const NAME_SPREAD = 0.5;
+// were in at least this share of the posts that the most widespread keyword is in.
+const NAME_SPREAD = 0.25;
 // What a use of an everyday word counts for: "hotel".
 const EVERYDAY_WORTH = 0.25;
 
@@ -578,69 +600,74 @@ function collect(posts, { alias, capitalized }) {
         for (let n = 1; n < 4 && i + n <= run.length; n++)
           tagKeys.add(run.slice(i, i + n).map(t => t.key).join(" "));
       });
-    post.sections.forEach((sec, s) => {
-      const add = (text, isHeading) => {
-        const hits = [];
-        for (const line of text.split("\n")) {
-          // A copied line makes its terms candidates but is counted once.
-          const same = lower(line).trim();
-          const again = !isHeading && seenLines.has(same);
-          if (!isHeading) seenLines.add(same);
-          for (const run of tokenize(line.replace(/-/g, " "), korean).map(respell)) {
-            for (let i = 0; i < run.length; i++)
-              for (let n = Math.min(3, run.length - i); n > 0; n--) {
-                const gram = run.slice(i, i + n);
-                const key = gram.map(t => t.key).join(" ");
-                if (
-                  !alias.has(key) &&
-                  (gram.some(isStop) ||
-                    gram.slice(0, -1).some(t => t.end) ||
-                    (!allTags.has(key) &&
-                    ((n === 1 && GENERIC.has(key)) ||
-                      !isName(gram, isHeading, i > 0, key))))
-                )
-                  continue;
-                if (capitalized.has(key) && !/^[A-Z]/.test(gram[0].raw)) continue;
-                hits.push({ key, i, n, run, again });
-                const raw = gram.map(t => t.raw).join(" ");
-                const c = cand.get(key) ?? {
-                  count: 0,
-                  fresh: 0,
-                  headings: 0,
-                  sections: new Set(),
-                  forms: new Map(),
-                  strong: false,
-                  noun: n === 1 && (gram[0].ko ? Boolean(gram[0].noun) : isNoun(key)),
-                  proper: n === 1 && isProper(key),
-                  inside: 0,
-                  capital: 0,
-                  pointed: 0,
-                  after: new Map(),
-                };
-                c.count++;
-                const after = run[i + n]?.key ?? "";
-                c.after.set(after, (c.after.get(after) ?? 0) + 1);
-                if (!again) c.fresh++;
-                if (run[i - 1]?.points) c.pointed++;
-                if (isHeading) c.headings++;
-                else if (i && n > 1 && !gram[0].ko) {
-                  c.inside++;
-                  if (gram.every(isCapital)) c.capital++;
-                }
-                c.sections.add(`${p}:${s}`);
-                c.forms.set(raw, (c.forms.get(raw) ?? 0) + 1);
-                c.strong ||=
-                  isHeading ||
-                  tagKeys.has(key) ||
-                  /[a-z][A-Z]|[A-Z]{2}/.test(raw);
-                cand.set(key, c);
+    /** `about`: the title and the tags. Many posts may have the same, so they are never a copied line. */
+    const take = (s, text, { isHeading = false, about = false } = {}) => {
+      const hits = [];
+      for (const line of text.split("\n")) {
+        // A copied line makes its terms candidates but is counted once.
+        const same = lower(line).trim();
+        const inText = !isHeading && !about;
+        const again = inText && seenLines.has(same);
+        if (inText) seenLines.add(same);
+        for (const run of tokenize(line.replace(/-/g, " "), korean).map(respell)) {
+          for (let i = 0; i < run.length; i++)
+            for (let n = Math.min(3, run.length - i); n > 0; n--) {
+              const gram = run.slice(i, i + n);
+              const key = gram.map(t => t.key).join(" ");
+              if (
+                !alias.has(key) &&
+                (gram.some(isStop) ||
+                  gram.slice(0, -1).some(t => t.end) ||
+                  (!allTags.has(key) &&
+                  ((n === 1 && GENERIC.has(key)) ||
+                    !isName(gram, !inText, i > 0, key))))
+              )
+                continue;
+              if (capitalized.has(key) && !/^[A-Z]/.test(gram[0].raw)) continue;
+              const twice = about && hits.some(h => h.key === key); // In the title and in a tag: once for the post.
+              hits.push({ key, i, n, run, again });
+              if (twice) continue;
+              const raw = gram.map(t => t.raw).join(" ");
+              const c = cand.get(key) ?? {
+                count: 0,
+                fresh: 0,
+                headings: 0,
+                sections: new Set(),
+                forms: new Map(),
+                strong: false,
+                noun: n === 1 && (gram[0].ko ? Boolean(gram[0].noun) : isNoun(key)),
+                proper: n === 1 && isProper(key),
+                inside: 0,
+                capital: 0,
+                pointed: 0,
+                after: new Map(),
+              };
+              c.count++;
+              const after = run[i + n]?.key ?? "";
+              c.after.set(after, (c.after.get(after) ?? 0) + 1);
+              if (!again) c.fresh++;
+              if (run[i - 1]?.points) c.pointed++;
+              if (isHeading) c.headings++;
+              else if (inText && i && n > 1 && !gram[0].ko) {
+                c.inside++;
+                if (gram.every(isCapital)) c.capital++;
               }
-          }
+              c.sections.add(`${p}:${s}`);
+              c.forms.set(raw, (c.forms.get(raw) ?? 0) + 1);
+              c.strong ||=
+                isHeading ||
+                tagKeys.has(key) ||
+                /[a-z][A-Z]|[A-Z]{2}/.test(raw);
+              cand.set(key, c);
+            }
         }
-        units.push({ p, s, isHeading, hits });
-      };
-      if (sec.heading) add(sec.heading, true);
-      sec.blocks.forEach(b => add(b, false));
+      }
+      units.push({ p, s, isHeading, about, hits });
+    };
+    take(0, [post.title, ...post.tags].join("\n"), { about: true });
+    post.sections.forEach((sec, s) => {
+      if (sec.heading) take(s, sec.heading, { isHeading: true });
+      sec.blocks.forEach(b => take(s, b));
     });
   });
 
@@ -876,17 +903,20 @@ export function buildGraph(posts, lang, config, suggested) {
           count: 0,
           seen: 0,
           focus: 0,
-          name: false,
           score: 0,
+          posts: new Set(),
+          name: false,
           refs: new Map(),
         };
         nodes.set(id, node);
+        if (u.about && here.has(id)) continue;
         if (!u.isHeading) node.seen++;
         if (h.again) continue;
         if (!u.isHeading) node.count++;
         node.focus = Math.max(node.focus, focus(h.key) * worth(h.key));
-        node.name ||= isName(h.key);
         node.score += w;
+        node.posts.add(u.p);
+        node.name ||= isName(h.key);
         const ref = `${u.p}:${u.s}`;
         node.refs.set(ref, (node.refs.get(ref) ?? 0) + w);
         here.add(id);
@@ -903,16 +933,17 @@ export function buildGraph(posts, lang, config, suggested) {
 
   const chosen = new Set([...alias.values()].map(lower));
 
-  const widest = Math.max(0, ...[...nodes.values()].map(n => n.refs.size));
+  const widest = Math.max(0, ...[...nodes.values()].map(n => n.posts.size));
 
-  // 4. Rank by how much is written and how widely it is spread.
+  // 4. Rank by the number of posts. How often it is written adds less and less,
+  //    so three long posts do not outweigh a dozen short ones.
   const ranked = [...nodes]
     // A glossary entry is a detail worth showing even if it is used once.
     .filter(([id, n]) => n.seen >= (chosen.has(id) ? 1 : (minCount ?? 2)))
     .map(([id, n]) => ({
       id,
       ...n,
-      rank: n.score * Math.sqrt(Math.max(n.refs.size, n.name ? NAME_SPREAD * widest : 0)) * n.focus,
+      rank: Math.max(n.posts.size, n.name ? NAME_SPREAD * widest : 0) * Math.log2(1 + n.score) * n.focus,
     }))
     .sort((a, b) => b.rank - a.rank || a.id.localeCompare(b.id))
     .slice(0, maxNodes);
@@ -936,8 +967,13 @@ export function buildGraph(posts, lang, config, suggested) {
     degree[e.a]++;
     degree[e.b]++;
   };
-  // Every concept hangs from a more important one, so any zoom level, which
-  // shows the most important first, is one connected map.
+  // Together in more than one paragraph, and in a fair share of those of the rarer one.
+  const related = e =>
+    e.together > 1 &&
+    e.together / Math.min(ranked[e.a].count, ranked[e.b].count) >= 0.1;
+  // A concept hangs from a more important one that it is related to, or from
+  // its parent in the glossary. One without either stands alone: the map may
+  // be in several parts.
   ranked.forEach((n, b) => {
     if (!b) return;
     const parent = parentOf.get(n.id);
@@ -950,13 +986,13 @@ export function buildGraph(posts, lang, config, suggested) {
             together: 1,
             w: 0,
           })
-        : all.find(e => e.b === b);
+        : all.find(e => e.b === b && related(e));
     if (up) keep(up, 1);
   });
   for (const e of all)
     if (
       !kept.has(e) &&
-      e.together > 1 &&
+      related(e) &&
       degree[e.a] < linksPerNode &&
       degree[e.b] < linksPerNode
     )
@@ -966,7 +1002,7 @@ export function buildGraph(posts, lang, config, suggested) {
   const topW = all[0]?.w ?? 1;
   return {
     lang,
-    posts: posts.map(p => ({ title: p.title, url: p.url })),
+    posts: posts.map(p => ({ title: p.title, url: p.url, date: p.date ?? null })),
     nodes: ranked.map(n => ({
       label: n.label,
       count: n.count,
@@ -976,7 +1012,7 @@ export function buildGraph(posts, lang, config, suggested) {
         .slice(0, 6)
         .map(([r]) => {
           const [p, s] = r.split(":").map(Number);
-          const { heading, anchor } = posts[p].sections[s];
+          const { heading, anchor } = posts[p].sections[s] ?? { heading: "", anchor: "" };
           return [p, heading, anchor];
         }),
     })),

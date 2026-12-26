@@ -15,7 +15,7 @@
  *   data-credit   "off" to leave out the small link to Oakmap
  *   data-target   CSS selector of the place for the map, if not here
  */
-import { buildGraph } from "./core.mjs";
+import { buildGraph, dayOf } from "./core.mjs";
 import "./mind-map.js";
 
 const me = document.currentScript ?? document.querySelector("script[src*='embed.js']");
@@ -96,11 +96,13 @@ function readPage(text) {
     doc.querySelector("h1")?.textContent || doc.title;
   const tags = [...doc.querySelectorAll("meta[property='article:tag'],a[rel~=tag]")]
     .map(e => clean(e.content || e.textContent).replace(/^#/, ""));
+  const said = doc.querySelector("meta[property='article:published_time'],meta[itemprop=datePublished]")?.content ??
+    text.match(/"datePublished"\s*:\s*"([^"]+)"/)?.[1] ?? doc.querySelector("[itemprop=datePublished][datetime]")?.getAttribute("datetime");
   const sections = sectionsOf(found);
   // The title is often repeated at the top of the post.
   if (sections[1] && !words(sections.slice(0, 1)) && sections[1].heading === clean(title))
     Object.assign(sections[1], { heading: "", anchor: "" });
-  return { title: clean(title), tags, sections };
+  return { title: clean(title), date: dayOf(said), tags, sections };
 }
 
 /* ---- Finding the posts. ---- */
@@ -116,6 +118,7 @@ async function fromWordPress() {
   try {
     return JSON.parse((await get(url)) ?? "[]").map(p => ({
       url: p.link,
+      date: dayOf(p.date),
       title: clean(parse(p.title.rendered, "text/html").body.textContent),
       tags: (p._embedded?.["wp:term"] ?? []).flat().map(t => t.name).filter(n => n && n !== "Uncategorized"),
       html: p.content.rendered,
@@ -139,6 +142,7 @@ function readFeed(text) {
     const at = link.find(l => !l.getAttribute("rel") || l.getAttribute("rel") === "alternate") ?? link[0];
     return {
       url: at?.getAttribute("href") || at?.textContent.trim() || one(e, "guid", "id"),
+      date: dayOf(one(e, "pubDate", "published", "dc:date")),
       title: clean(parse(one(e, "title"), "text/html").body.textContent),
       tags: [...e.children].filter(c => c.localName === "category")
         .map(c => clean(c.getAttribute("term") || c.textContent)).filter(Boolean),
@@ -192,7 +196,7 @@ async function fromSitemap(known) {
   const isList = u => /\/(page|tag|category)\//.test(u) || (isNumber(u) && !numbered.has(folder(u)));
   return [...new Set(urls.map(own))]
     .filter(u => u && !have.has(u) && places.has(folder(u)) && !isList(u))
-    .map(url => ({ url, title: "", tags: [], html: "" }));
+    .map(url => ({ url, title: "", date: null, tags: [], html: "" }));
 }
 
 async function collect() {
@@ -210,7 +214,7 @@ async function collect() {
   const worker = async () => {
     while (next < posts.length) {
       const i = next++;
-      const { url, title, tags, html } = posts[i];
+      const { url, title, date, tags, html } = posts[i];
       let sections = html ? sectionsOf(parse(html, "text/html").body) : [];
       let page;
       if (words(sections) < 1200) {
@@ -219,7 +223,7 @@ async function collect() {
         if (page && words(page.sections) > words(sections)) sections = page.sections;
       }
       if (words(sections))
-        out[i] = { url, title: title || page?.title || url, tags: tags.length ? tags : page?.tags ?? [], sections };
+        out[i] = { url, title: title || page?.title || url, date: date ?? page?.date ?? null, tags: tags.length ? tags : page?.tags ?? [], sections };
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);

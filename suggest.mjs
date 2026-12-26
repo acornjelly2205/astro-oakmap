@@ -46,6 +46,7 @@ const SYSTEM = `You prepare the glossary for a mind map of a blog. A program has
 Rules
 - Choose up to 90 concepts, from the main topics down to the details; the map shows details as the reader zooms in. Fewer is fine when the blog is small. Every one must be something the posts explain, use or argue about, not a word the author merely writes often.
 - "match" holds phrases copied exactly from the list. Never invent one. Put abbreviations, plurals, translations and longer names of one concept together ("GEMM", "matrix multiplication", "행렬 곱").
+- Every use of a phrase in "match" is counted for the concept. So never put in a single ordinary word that also has other meanings, even when it is part of the name: "Bank conflict" does not match "conflict", nor "KV cache" the word "cache". A single word is fine when it means the concept wherever this blog writes it: an abbreviation ("GEMM"), a plural, or a term with no other sense.
 - Do not merge concepts that differ. A part and its whole, or two methods that are compared, stay separate.
 - "parent" is the label of the broader concept in your list that this one is a kind or part of ("Token embedding" under "Embedding"), or "" for none.
 - "label" is the name to print: short, in the blog's own language and usual spelling.

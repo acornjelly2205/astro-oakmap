@@ -189,6 +189,27 @@ const html = (name, props = {}, ...kids) => {
   return node;
 };
 
+const APART = 3;
+const ROOM = 0.45; // The share of the map that the largest of each part may fill.
+
+/**
+ * The map may be in several parts with no line between them. Gives every
+ * concept the most important one of its part, as `head`.
+ */
+function findParts(nodes, links) {
+  for (const n of nodes) n.head = n;
+  const top = n => {
+    while (n.head !== n) n = n.head;
+    return n;
+  };
+  for (const l of links) {
+    const [a, b] = [top(l.a), top(l.b)];
+    if (a.i < b.i) b.head = a;
+    else a.head = b;
+  }
+  for (const n of nodes) n.head = top(n);
+}
+
 /**
  * Places every concept once, on the fully zoomed-in map. Zooming only scales
  * these positions, so a concept never jumps. No randomness: same input, same map.
@@ -216,7 +237,9 @@ function layout(nodes, links, W, H, zoom) {
         const b = nodes[j];
         const dx = a.x - b.x || 0.1;
         const dy = a.y - b.y || 0.1;
-        const f = (k * k * a.push * b.push) / (dx * dx + dy * dy);
+        // Parts keep more distance, so that one does not end up inside another.
+        const apart = a.head === b.head ? 1 : APART;
+        const f = (k * k * a.push * b.push * apart) / (dx * dx + dy * dy);
         a.fx += dx * f;
         a.fy += dy * f;
         b.fx -= dx * f;
@@ -308,16 +331,18 @@ function overlap(a, b, scale) {
 
 /**
  * The zoom at which each concept appears: once there is room next to every more
- * important one, and not before the concept it belongs to.
+ * important one, and not before the concept it belongs to. The largest of each
+ * part goes first, so that no part is missing from the whole map.
  */
 function reveal(nodes, links) {
-  nodes.forEach((n, i) => {
+  const order = [...nodes].sort((a, b) => (b.head === b) - (a.head === a) || a.i - b.i);
+  order.forEach((n, i) => {
     let from = n.due;
     for (const l of links)
       if (l.b === n && l.up) from = Math.max(from, l.a.from);
     let clear = false;
     while (!clear && from < 12) {
-      clear = nodes.slice(0, i).every(m => {
+      clear = order.slice(0, i).every(m => {
         // A label only has to avoid the ones on screen at the same time.
         const o = overlap(m, n, Math.max(from, m.from));
         return o.x <= 1 || o.y <= 1;
@@ -526,6 +551,7 @@ class MindMap extends HTMLElement {
           const a = nodes.find(n => !n.ghost && n.label === label);
           if (a) links.push({ a, b: g, w: 0.3 });
         }
+      findParts(nodes, links);
       return links;
     };
     let nodes;
@@ -541,9 +567,17 @@ class MindMap extends HTMLElement {
       if (scale > 0.75) scale -= 0.08;
       else H = Math.round(H * 1.15);
     }
-    if (!full) {
-      nodes = measure(1);
+    // Smaller text when there are more parts than there is room for. If that is
+    // not enough, the least of them wait for a zoom, as other details do.
+    const late = new Set();
+    for (let scale = 1; !full; scale = 0.8) {
+      nodes = measure(scale);
       links = connect(nodes);
+      // Trying to place more than surely fits takes long and helps nobody.
+      late.clear();
+      let room = W * H * ROOM;
+      for (const n of nodes)
+        if (n.head === n && !n.ghost && (room -= (n.hw * 2 + 10) * (n.top + n.bottom + 8)) < 0) late.add(n.i);
       const area = nodes.reduce(
         (sum, n) => sum + n.hw * 2 * (n.top + n.bottom),
         0
@@ -551,13 +585,14 @@ class MindMap extends HTMLElement {
       // How many to show at first, and at what zoom each further one is due.
       const first = Math.max(8, Math.min(14, (W * H) / 45000));
       for (const n of nodes)
-        n.due = n.ghost ? 1 : Math.max(1, Math.pow((n.i + 1) / first, 0.8));
+        n.due = n.ghost || (n.head === n && !late.has(n.i)) ? 1 : Math.max(1, Math.pow((n.i + 1) / first, 0.8));
       const zoom = Math.min(
         8,
-        Math.max(1.6, nodes.at(-1).due, Math.sqrt((area * 4) / (W * H)))
+        Math.max(1.6, ...nodes.map(n => n.due), Math.sqrt((area * 4) / (W * H)))
       );
       layout(nodes, links, W, H, zoom);
       reveal(nodes, links);
+      if (scale < 1 || nodes.every(n => n.head !== n || n.ghost || n.from <= 1)) break;
     }
     pen.remove();
     svg.setAttribute("viewBox", `0 0 ${W} ${H}`);

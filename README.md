@@ -56,7 +56,7 @@ The map updates when you build, or when you reload the page in development. Post
 For WordPress and other blogs that let you add a script, paste this tag where the map should go:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/astro-oakmap@0.2.2/embed.js" async></script>
+<script src="https://cdn.jsdelivr.net/npm/astro-oakmap@0.2.3/embed.js" async></script>
 ```
 
 There is nothing to install or build. The tag finds your posts through WordPress or your blog's feed and sitemap, and reads them in the visitor's browser when they scroll near the map. The posts are not sent anywhere, and the finished map is kept in that browser for 12 hours. On a blog with many long posts, the Astro version is faster for readers.
@@ -65,7 +65,7 @@ To change something, add options to the tag:
 
 ```html
 <script
-  src="https://cdn.jsdelivr.net/npm/astro-oakmap@0.2.2/embed.js"
+  src="https://cdn.jsdelivr.net/npm/astro-oakmap@0.2.3/embed.js"
   data-max="60"
   data-exclude="newsletter, sponsor"
   async
@@ -95,7 +95,7 @@ oakmap({
 
 ## Improve the keywords
 
-Keywords are found by counting, so a few may be odd or appear under two names. You can fix them by hand:
+Keywords are counted in your posts, titles and tags. One that more posts mention is larger, and two are linked when they often share a paragraph; the rest stand apart. A few may be odd or appear under two names. You can fix them by hand:
 
 ```js
 oakmap({
