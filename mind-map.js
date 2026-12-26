@@ -20,7 +20,7 @@
  * An element inside it with slot="beside" is shown next to the posts. The event
  * "pick" tells which keyword is picked: event.detail.label, or null for none.
  */
-const HOME = "https://www.npmjs.com/package/astro-oakmap";
+const HOME = "https://oakmap.app";
 
 /** Any CSS colour as [red, green, blue, alpha], 0 to 255. */
 const pixel = document

@@ -1,5 +1,7 @@
 # astro-oakmap
 
+**[oakmap.app](https://oakmap.app)**: draw a map of any blog from its address, with nothing to install.
+
 A map of what your Astro blog is about, drawn from your posts.
 
 [![A keyword map: Transformer in the middle, linked to Token, Attention block and other topics](https://raw.githubusercontent.com/acornjelly2205/astro-oakmap/main/screenshot.png)](https://acornjelly2205.github.io/map/)
@@ -54,7 +56,7 @@ The map updates when you build, or when you reload the page in development. Post
 For WordPress and other blogs that let you add a script, paste this tag where the map should go:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/astro-oakmap@0.2.1/embed.js" async></script>
+<script src="https://cdn.jsdelivr.net/npm/astro-oakmap@0.2.2/embed.js" async></script>
 ```
 
 There is nothing to install or build. The tag finds your posts through WordPress or your blog's feed and sitemap, and reads them in the visitor's browser when they scroll near the map. The posts are not sent anywhere, and the finished map is kept in that browser for 12 hours. On a blog with many long posts, the Astro version is faster for readers.
@@ -63,7 +65,7 @@ To change something, add options to the tag:
 
 ```html
 <script
-  src="https://cdn.jsdelivr.net/npm/astro-oakmap@0.2.1/embed.js"
+  src="https://cdn.jsdelivr.net/npm/astro-oakmap@0.2.2/embed.js"
   data-max="60"
   data-exclude="newsletter, sponsor"
   async

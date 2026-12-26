@@ -1,11 +1,11 @@
 {
   "name": "astro-oakmap",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "A zoomable map of the topics in your Astro blog, built from your posts.",
   "type": "module",
   "license": "MIT",
   "author": "acornjelly2205",
-  "homepage": "https://github.com/acornjelly2205/astro-oakmap#readme",
+  "homepage": "https://oakmap.app/astro",
   "repository": { "type": "git", "url": "git+https://github.com/acornjelly2205/astro-oakmap.git" },
   "bugs": { "url": "https://github.com/acornjelly2205/astro-oakmap/issues" },
   "keywords": ["astro-integration", "astro-component", "withastro", "astro", "blog", "mind-map",
