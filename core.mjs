@@ -437,6 +437,8 @@ const SUBJECT_IN_TITLE = 0.1; // The same, in a blog without headings.
 const BACKGROUND_WORTH = 0.25; // At the least.
 /** Keywords that share a paragraph in so many posts are linked, however often each is written. */
 const POSTS_TOGETHER = 3;
+/** A part of the map with fewer keywords is joined to the others when a title names both. */
+const SMALL_PART = 5;
 // What a use of an everyday word counts for: "hotel".
 const EVERYDAY_WORTH = 0.25;
 
@@ -613,7 +615,7 @@ function collect(posts, { alias, capitalized }) {
     /** `about`: the title and the tags. Many posts may have the same, so they are never a copied line. */
     const take = (s, text, { isHeading = false, about = false } = {}) => {
       const hits = [];
-      for (const line of text.split("\n")) {
+      for (const [row, line] of text.split("\n").entries()) {
         // A copied line makes its terms candidates but is counted once.
         const same = lower(line).trim();
         const inText = !isHeading && !about;
@@ -635,7 +637,7 @@ function collect(posts, { alias, capitalized }) {
                 continue;
               if (capitalized.has(key) && !/^[A-Z]/.test(gram[0].raw)) continue;
               const twice = about && hits.some(h => h.key === key); // In the title and in a tag: once for the post.
-              hits.push({ key, i, n, run, again });
+              hits.push({ key, i, n, run, again, inTitle: about && !row });
               if (twice) continue;
               const raw = gram.map(t => t.raw).join(" ");
               const c = cand.get(key) ?? {
@@ -912,6 +914,7 @@ export function buildGraph(posts, lang, config, suggested) {
       }
     const taken = new Map();
     const here = new Set();
+    const titled = new Set();
     for (const h of [...u.hits].sort((a, b) => b.n - a.n)) {
       if (!accepted.has(h.key)) continue;
       const used = taken.get(h.run) ?? new Set();
@@ -921,6 +924,7 @@ export function buildGraph(posts, lang, config, suggested) {
       taken.set(h.run, used);
       const w = u.isHeading ? 3 : 1;
       const line = [accepted.get(h.key)];
+      if (h.inTitle) titled.add(lower(line[0]));
       for (let up; (up = parentOf.get(lower(line.at(-1)))); line.push(up))
         if (line.some(l => lower(l) === lower(up))) break;
       for (const label of line) {
@@ -953,8 +957,10 @@ export function buildGraph(posts, lang, config, suggested) {
     ids.forEach((a, i) =>
       ids.slice(i + 1).forEach(b => {
         const k = `${a}\t${b}`;
-        const pair = pairs.get(k) ?? { together: 0, posts: new Set() };
+        const pair = pairs.get(k) ?? { together: 0, posts: new Set(), titles: 0, headings: 0 };
         pair.together++;
+        if (titled.has(a) && titled.has(b)) pair.titles++;
+        if (u.isHeading) pair.headings++;
         if (!u.about && !u.isHeading) pair.posts.add(u.p);
         pairs.set(k, pair);
       })
@@ -989,12 +995,12 @@ export function buildGraph(posts, lang, config, suggested) {
 
   // 5. Links: concepts sharing paragraphs more than their frequency explains.
   const all = [...pairs]
-    .map(([k, { together, posts: shared }]) => {
+    .map(([k, { together, posts: shared, titles, headings }]) => {
       const ends = k.split("\t").map(id => at.get(id));
       if (ends.includes(undefined)) return null;
       const [a, b] = ends.sort((x, y) => x - y);
       const w = together / Math.sqrt(ranked[a].count * ranked[b].count);
-      return { a, b, together, posts: shared.size, w: w * Math.log2(1 + together) };
+      return { a, b, together, posts: shared.size, titles, headings, w: w * Math.log2(1 + together) };
     })
     .filter(Boolean)
     .sort((x, y) => y.w - x.w);
@@ -1005,6 +1011,8 @@ export function buildGraph(posts, lang, config, suggested) {
     degree[e.a]++;
     degree[e.b]++;
   };
+  // Two keywords of one title or heading are what the post is about.
+  const named = e => e.titles + e.headings > 0;
   // Together in more than one paragraph, and in a fair share of those of the rarer
   // one; or in a paragraph of several posts, which one odd post cannot bring about.
   const related = e =>
@@ -1033,14 +1041,36 @@ export function buildGraph(posts, lang, config, suggested) {
   // The others may not use up the room of one that has no link yet.
   for (const e of all)
     if (!kept.has(e) && related(e) && !(degree[e.a] && degree[e.b])) keep(e, 0);
-  for (const e of all)
-    if (
-      !kept.has(e) &&
-      related(e) &&
-      degree[e.a] < linksPerNode &&
-      degree[e.b] < linksPerNode
-    )
-      keep(e, 0);
+  const fill = fits => {
+    for (const e of all)
+      if (
+        !kept.has(e) &&
+        fits(e) &&
+        degree[e.a] < linksPerNode &&
+        degree[e.b] < linksPerNode
+      )
+        keep(e, 0);
+  };
+  fill(related);
+
+  // What is still alone, in a small part, or held by nothing but a single
+  // link, is joined to the most important keyword that shares a title with it,
+  // however many that one has. Without one it stays where it is.
+  const part = ranked.map((_, i) => i);
+  const partOf = i => (part[i] === i ? i : (part[i] = partOf(part[i])));
+  for (const e of kept.keys()) part[partOf(e.a)] = partOf(e.b);
+  const home = ranked.map((_, i) => partOf(i));
+  const size = Map.groupBy(home, p => p);
+  const hung = new Set([...kept].filter(([, up]) => up).map(([e]) => e.b));
+  ranked.forEach((_, i) => {
+    if (size.get(home[i]).length >= SMALL_PART && degree[i] > 1) return;
+    const other = e => (e.a === i ? e.b : e.a);
+    const [best] = all
+      .filter(e => e.titles && (e.a === i || e.b === i))
+      .sort((x, y) => (home[other(x)] === home[i]) - (home[other(y)] === home[i]) || other(x) - other(y));
+    if (best && !kept.has(best)) keep(best, best.b === i && !hung.has(i) ? 1 : 0);
+  });
+  fill(named);
 
   const max = ranked[0]?.rank ?? 1;
   const topW = all[0]?.w ?? 1;

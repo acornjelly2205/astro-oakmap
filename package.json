@@ -1,6 +1,6 @@
 {
   "name": "astro-oakmap",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "description": "A zoomable map of the topics in your Astro blog, built from your posts.",
   "type": "module",
   "license": "MIT",
