@@ -1,6 +1,6 @@
 {
   "name": "astro-oakmap",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "A zoomable map of the topics in your Astro blog, built from your posts.",
   "type": "module",
   "license": "MIT",
@@ -18,7 +18,9 @@
   },
   "bin": { "astro-oakmap": "cli.js" },
   "files": ["cli.js", "key.mjs", "suggest.mjs", "verify.mjs", "index.js", "index.d.ts", "core.mjs", "english.mjs",
-    "korean.mjs", "graph.json.js", "mind-map.js", "MindMap.astro"],
+    "korean.mjs", "graph.json.js", "mind-map.js", "MindMap.astro", "embed.js"],
   "engines": { "node": ">=22.12.0" },
-  "peerDependencies": { "astro": "^7.0.0" }
+  "scripts": { "build:embed": "node build-embed.mjs", "prepack": "node build-embed.mjs" },
+  "peerDependencies": { "astro": "^7.0.0" },
+  "devDependencies": { "esbuild": "^0.28.2" }
 }

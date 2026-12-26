@@ -39,7 +39,7 @@ function contrast(a, b) {
   return (x + 0.05) / (y + 0.05);
 }
 
-/** The background behind `node` and the link colour next to it, as shown. */
+/** The background behind `node`, a text colour that shows on it, and the link colour. */
 function pageColors(node) {
   // A link placed beside the map for a moment, to see how the page styles it.
   const probe = document.createElement("a");
@@ -61,21 +61,26 @@ function pageColors(node) {
 
     const link = read("");
     const plain = read("LinkText");
-    const ink = getComputedStyle(node).color;
+    const back = rgba(bg);
+    // Some themes colour only their paragraphs, and leave a dark text colour on a dark page here.
+    const shows = c => contrast(rgba(c), back) >= 3;
+    const around = getComputedStyle(node).color;
+    const ink = [around, getComputedStyle(document.body).color].find(shows) ??
+      (contrast([0, 0, 0], back) > contrast([255, 255, 255], back) ? "#000" : "#fff");
+    const text = ink === around ? "currentColor" : ink;
     const own = chosen("--oakmap-accent");
-    if (own) return { bg, strong: own };
+    if (own) return { bg, ink: text, strong: own };
     // An unknown variable leaves the text colour, which is skipped below.
     const named = ["accent", "color-accent", "primary", "color-primary"].map(
       name => read(`var(--${name}, ${ink})`)
     );
-    const back = rgba(bg);
     const same = (a, b) => String(rgba(a)) === String(rgba(b));
     // Prefer a colour the author chose over the browser's own link blue.
     const strong =
       [...(same(link, plain) ? [] : [link]), ...named, link].find(
-        c => !same(c, ink) && contrast(rgba(c), back) >= 3
+        c => !same(c, ink) && shows(c)
       ) ?? ink;
-    return { bg, strong };
+    return { bg, ink: text, strong };
   } finally {
     probe.remove();
   }

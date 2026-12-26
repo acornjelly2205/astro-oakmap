@@ -11,6 +11,7 @@ A map of what your Astro blog is about, drawn from your posts.
 - Picking a keyword lists the posts and sections where it appears.
 - Uses your blog's own font and colors, in light and dark mode.
 - Is made at build time. No account or API key needed.
+- Not using Astro? [Add it with one tag](#any-other-blog).
 
 It reads posts in **English and Korean**. Other languages are not supported yet.
 
@@ -47,6 +48,35 @@ import MindMap from "astro-oakmap/MindMap.astro";
 ```
 
 The map updates when you build, or when you reload the page in development. Posts with `draft: true` and files whose names start with `_` are left out.
+
+## Any other blog
+
+For WordPress and other blogs that let you add a script, paste this tag where the map should go:
+
+```html
+<script src="https://cdn.jsdelivr.net/npm/astro-oakmap@0.2.0/embed.js" async></script>
+```
+
+There is nothing to install or build. The tag finds your posts through WordPress or your blog's feed and sitemap, and reads them in the visitor's browser when they scroll near the map. The posts are not sent anywhere, and the finished map is kept in that browser for 12 hours. On a blog with many long posts, the Astro version is faster for readers.
+
+To change something, add options to the tag:
+
+```html
+<script
+  src="https://cdn.jsdelivr.net/npm/astro-oakmap@0.2.0/embed.js"
+  data-max="60"
+  data-exclude="newsletter, sponsor"
+  async
+></script>
+```
+
+All of them are listed under [Options](#the-script-tag).
+
+If the map does not appear, look for a message starting with `[oakmap]` in the browser console. The usual reasons:
+
+- **No posts found:** set `data-feed` to the address of your feed. It must be on the same site as the page.
+- **Testing on your own computer:** the feed has your public address in it, so its posts count as another site. Try it on the published blog.
+- **The tag disappears when you save:** your blog service does not allow scripts there.
 
 ## More than one language
 
@@ -92,7 +122,7 @@ To go back to the counted keywords, set `llm: false` or delete `mindmap.glossary
 
 ## Colors
 
-The map takes the text, background and link colors of the page around it. To choose others:
+The map takes the text, background and link colors of the page around it. If that text color is too faint on the background, it uses the page's main text color, or else black or white. To choose others:
 
 ```css
 mind-map {
@@ -133,6 +163,21 @@ With a pattern such as `/{year}/{month}/{slug}/`, the date comes from the file n
 | `limit` | all | Most keywords to draw |
 | `lang` | language of the page | Which map to show |
 | `credit` | `true` | Set to `{false}` to leave out the small "Oakmap" link below the map. It is a plain link and tracks nobody |
+
+### The script tag
+
+| Option | Default | |
+| --- | --- | --- |
+| `data-feed` | found by itself | Address of the RSS or Atom feed. When set, the sitemap is not read, so only posts in the feed are used |
+| `data-lang` | language of the page, then of the posts | `en` or `ko`. Set it if your page is marked as another language |
+| `data-max` | `40` | Most posts to read, up to 200. More posts take longer to load |
+| `data-exclude` | | Keywords to leave out, separated by commas |
+| `data-height` | `560` | Height of the drawing in pixels, at least 520 on phones |
+| `data-limit` | all | Most keywords to draw |
+| `data-target` | where the tag is | CSS selector of the place for the map, such as `#map`. Needed if the tag is in `<head>` |
+| `data-credit` | on | Set to `off` to leave out the small "Oakmap" link below the map |
+
+The `oakmap()` options and `mindmap.glossary.json` do not apply to the tag.
 
 ## License
 
