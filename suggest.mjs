@@ -45,13 +45,15 @@ const SYSTEM = `You prepare the glossary for a mind map of a blog. A program has
 
 Rules
 - Choose up to 90 concepts, from the main topics down to the details; the map shows details as the reader zooms in. Fewer is fine when the blog is small. Every one must be something the posts explain, use or argue about, not a word the author merely writes often.
+- Prefer the name that stands for what a post is about to the names of its parts, steps and settings. When a phrase only makes sense inside a larger topic, choose the larger topic, if the list has a phrase for it, and leave the part out. Keep a part only when posts treat it as a topic of its own, for example in a title or in headings.
 - "match" holds phrases copied exactly from the list. Never invent one. Put abbreviations, plurals, translations and longer names of one concept together ("GEMM", "matrix multiplication", "행렬 곱").
 - Every use of a phrase in "match" is counted for the concept. So never put in a single ordinary word that also has other meanings, even when it is part of the name: "Bank conflict" does not match "conflict", nor "KV cache" the word "cache". A single word is fine when it means the concept wherever this blog writes it: an abbreviation ("GEMM"), a plural, or a term with no other sense.
-- Do not merge concepts that differ. A part and its whole, or two methods that are compared, stay separate.
+- Return nearly the same concept once: join spellings, synonyms and names that differ only by a general word such as "method" or "model" under the most usual one. Do not merge concepts that differ. A part and its whole, or two methods that are compared, are not the same.
 - "parent" is the label of the broader concept in your list that this one is a kind or part of ("Token embedding" under "Embedding"), or "" for none.
 - "label" is the name to print: short, in the blog's own language and usual spelling.
 - Leave out: filler ("next section", "아래 그림"), generic words ("example", "result", "number"), fragments of longer terms, names used only in an example, and units.
-- Set "capitalized" to true only when the label is an ordinary word that is a concept only when capitalised, such as attention's "Key" and "Value".
+- Set "capitalized" to true only when the label is an ordinary word that is a concept only when capitalised, such as a product named after a common noun.
+- Before you answer, go through the titles once more. The main topic of each title must be among your concepts whenever the list has a phrase for it; add what is missing, in place of a detail if you are at the limit.
 
 Typos
 - "suspects" lists rare words that are one letter away from a common word of the blog. Return each one in "typos" with a verdict: "typo" when it is a slip for the other word, "different" when it is a word, name or term of its own ("GEMM" and "GEMV"), "unsure" otherwise. You do not see the sentences, so a word found in a dictionary, in any of its forms, is "different" even when it looks out of place ("scope" next to "score", "asking" next to "masking"). A product name or a coined term you do not know is "unsure", not "typo".
@@ -65,6 +67,7 @@ const UPDATE = `
 This blog already has a glossary, given in <glossary>. The author may have edited it, so it stays as it is, and the phrases are only those that are new since then. Answer with additions only:
 - A new phrase that is another name for a concept in the glossary: return that concept with its label copied exactly, and only the new phrases in "match".
 - A new topic: return a new concept. Its "parent" may be a label from the glossary.
+- Look for the topics of the titles only among the new phrases; the glossary may already have the others.
 - Nothing worth adding: return an empty list. Most new phrases are noise.`;
 
 const SCHEMA = {

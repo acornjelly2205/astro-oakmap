@@ -427,6 +427,16 @@ function englishNouns(posts, runsOf) {
 // A place is written about in its own few posts, so a name is ranked as if it
 // were in at least this share of the posts that the most widespread keyword is in.
 const NAME_SPREAD = 0.25;
+/**
+ * A keyword of most posts that is the subject of few of them is only their
+ * background. "Subject" is what the title, the tags or a heading name.
+ */
+const MOST = 0.5; // Of the posts of the blog. It begins to count a little earlier.
+const SUBJECT = 0.25; // Of the posts of the keyword. With fewer it is drawn smaller.
+const SUBJECT_IN_TITLE = 0.1; // The same, in a blog without headings.
+const BACKGROUND_WORTH = 0.25; // At the least.
+/** Keywords that share a paragraph in so many posts are linked, however often each is written. */
+const POSTS_TOGETHER = 3;
 // What a use of an everyday word counts for: "hotel".
 const EVERYDAY_WORTH = 0.25;
 
@@ -632,6 +642,7 @@ function collect(posts, { alias, capitalized }) {
                 count: 0,
                 fresh: 0,
                 headings: 0,
+                titles: 0,
                 sections: new Set(),
                 forms: new Map(),
                 strong: false,
@@ -647,6 +658,7 @@ function collect(posts, { alias, capitalized }) {
               c.after.set(after, (c.after.get(after) ?? 0) + 1);
               if (!again) c.fresh++;
               if (run[i - 1]?.points) c.pointed++;
+              if (about) c.titles++;
               if (isHeading) c.headings++;
               else if (inText && i && n > 1 && !gram[0].ko) {
                 c.inside++;
@@ -706,12 +718,21 @@ function repeated(entries, minCount, few) {
   return [...often, ...twice.slice(0, few - often.length)];
 }
 
-/** The repeated phrases a language model gets to choose from. */
-export function listCandidates(posts, { max = 250, minCount } = {}) {
+/**
+ * The repeated phrases a language model gets to choose from: the `max` most
+ * used, and up to `topics` more that stand in a title or a tag. What a post is
+ * about may be written there and seldom in the text.
+ */
+export function listCandidates(posts, { max = 250, topics = 100, minCount } = {}) {
   const { cand } = collect(posts, readGlossary([], ""));
-  return repeated([...cand], minCount, 60)
-    .sort((a, b) => rankOf(b[1]) - rankOf(a[1]) || a[0].localeCompare(b[0]))
-    .slice(0, max)
+  const all = repeated([...cand], minCount, 60)
+    .sort((a, b) => rankOf(b[1]) - rankOf(a[1]) || a[0].localeCompare(b[0]));
+  const named = all
+    .slice(max)
+    .filter(([, c]) => c.titles)
+    .sort((a, b) => b[1].titles - a[1].titles) // The more used first among equals.
+    .slice(0, topics);
+  return [...all.slice(0, max), ...named]
     .map(([key, c]) => ({
       key,
       text: topForm(c),
@@ -882,7 +903,13 @@ export function buildGraph(posts, lang, config, suggested) {
   // 3. Count longest matches only, so "score matrix" does not also feed "matrix".
   const nodes = new Map();
   const pairs = new Map();
+  const subjects = new Map(); // Keyword -> the posts that are about it, also as a part of a longer name.
   for (const u of units) {
+    if (u.about || u.isHeading)
+      for (const h of u.hits) {
+        const id = accepted.has(h.key) && lower(accepted.get(h.key));
+        if (id) subjects.set(id, (subjects.get(id) ?? new Set()).add(u.p));
+      }
     const taken = new Map();
     const here = new Set();
     for (const h of [...u.hits].sort((a, b) => b.n - a.n)) {
@@ -926,7 +953,10 @@ export function buildGraph(posts, lang, config, suggested) {
     ids.forEach((a, i) =>
       ids.slice(i + 1).forEach(b => {
         const k = `${a}\t${b}`;
-        pairs.set(k, (pairs.get(k) ?? 0) + 1);
+        const pair = pairs.get(k) ?? { together: 0, posts: new Set() };
+        pair.together++;
+        if (!u.about && !u.isHeading) pair.posts.add(u.p);
+        pairs.set(k, pair);
       })
     );
   }
@@ -934,6 +964,14 @@ export function buildGraph(posts, lang, config, suggested) {
   const chosen = new Set([...alias.values()].map(lower));
 
   const widest = Math.max(0, ...[...nodes.values()].map(n => n.posts.size));
+
+  const enough = SUBJECT_IN_TITLE + (SUBJECT - SUBJECT_IN_TITLE) * headed;
+  const background = (id, n) => {
+    if (n.posts.size < 5) return 1; // Too few to tell.
+    const most = Math.min(1, Math.max(0, (n.posts.size / posts.length - MOST + 0.1) / 0.2));
+    const subject = Math.min(1, (subjects.get(id)?.size ?? 0) / n.posts.size / enough);
+    return 1 - most * (1 - Math.max(BACKGROUND_WORTH, subject));
+  };
 
   // 4. Rank by the number of posts. How often it is written adds less and less,
   //    so three long posts do not outweigh a dozen short ones.
@@ -943,7 +981,7 @@ export function buildGraph(posts, lang, config, suggested) {
     .map(([id, n]) => ({
       id,
       ...n,
-      rank: Math.max(n.posts.size, n.name ? NAME_SPREAD * widest : 0) * Math.log2(1 + n.score) * n.focus,
+      rank: Math.max(n.posts.size, n.name ? NAME_SPREAD * widest : 0) * Math.log2(1 + n.score) * n.focus * background(id, n),
     }))
     .sort((a, b) => b.rank - a.rank || a.id.localeCompare(b.id))
     .slice(0, maxNodes);
@@ -951,12 +989,12 @@ export function buildGraph(posts, lang, config, suggested) {
 
   // 5. Links: concepts sharing paragraphs more than their frequency explains.
   const all = [...pairs]
-    .map(([k, together]) => {
+    .map(([k, { together, posts: shared }]) => {
       const ends = k.split("\t").map(id => at.get(id));
       if (ends.includes(undefined)) return null;
       const [a, b] = ends.sort((x, y) => x - y);
       const w = together / Math.sqrt(ranked[a].count * ranked[b].count);
-      return { a, b, together, w: w * Math.log2(1 + together) };
+      return { a, b, together, posts: shared.size, w: w * Math.log2(1 + together) };
     })
     .filter(Boolean)
     .sort((x, y) => y.w - x.w);
@@ -967,10 +1005,12 @@ export function buildGraph(posts, lang, config, suggested) {
     degree[e.a]++;
     degree[e.b]++;
   };
-  // Together in more than one paragraph, and in a fair share of those of the rarer one.
+  // Together in more than one paragraph, and in a fair share of those of the rarer
+  // one; or in a paragraph of several posts, which one odd post cannot bring about.
   const related = e =>
-    e.together > 1 &&
-    e.together / Math.min(ranked[e.a].count, ranked[e.b].count) >= 0.1;
+    e.posts >= POSTS_TOGETHER ||
+    (e.together > 1 &&
+      e.together / Math.min(ranked[e.a].count, ranked[e.b].count) >= 0.1);
   // A concept hangs from a more important one that it is related to, or from
   // its parent in the glossary. One without either stands alone: the map may
   // be in several parts.
@@ -984,11 +1024,15 @@ export function buildGraph(posts, lang, config, suggested) {
             a: above,
             b,
             together: 1,
+            posts: 1,
             w: 0,
           })
         : all.find(e => e.b === b && related(e));
     if (up) keep(up, 1);
   });
+  // The others may not use up the room of one that has no link yet.
+  for (const e of all)
+    if (!kept.has(e) && related(e) && !(degree[e.a] && degree[e.b])) keep(e, 0);
   for (const e of all)
     if (
       !kept.has(e) &&
